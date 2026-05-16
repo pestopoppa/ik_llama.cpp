@@ -16,6 +16,10 @@
 #include <regex>
 #include <exception>
 
+#if defined(GGML_USE_OPENMP)
+#include <omp.h>
+#endif
+
 static void log_text(const gpt_params & params_base, const std::string & text) {
     if (params_base.minilog) {
         LOG_TEE("%s\n", text.c_str());
@@ -33,8 +37,10 @@ static bool model_has_arch(const llama_model * model, const char * arch) {
 }
 
 static bool params_use_gemma4_external_mtp(const gpt_params & params_base) {
+    // Note: previously checked params_base.speculative.type == COMMON_SPECULATIVE_TYPE_MTP,
+    // but that field is set as a consequence of this helper returning true (slot init).
+    // The has_mtp flag plus a gemma4_mtp drafter arch is sufficient evidence of intent.
     return params_base.has_mtp &&
-        params_base.speculative.type == COMMON_SPECULATIVE_TYPE_MTP &&
         model_has_arch(params_base.speculative.model_dft, "gemma4_mtp");
 }
 
@@ -3161,6 +3167,15 @@ bool server_context::slots_idle(){
                 kv_cache_clear();
             }
             all_idle = true;
+            // 2026-05-09 — note: tried omp_pause_resource(soft) and
+            // omp_pause_resource_all(hard) here; AOCC 5.0.0 libomp ignores
+            // both (verified: 95+ threads remained in R state with wchan=0
+            // after each call). The OMP runtime's idle-thread management is
+            // not controllable from the source. The actual fix lives in the
+            // launch env: KMP_BLOCKTIME=10 (LLVM libomp tunable that puts
+            // worker threads to sleep after 10 ms of idle, fast enough that
+            // MTP request dispatch still finds them warm). See
+            // orchestrator_stack.py worker_pool branch.
         }
         return all_idle;
 }
