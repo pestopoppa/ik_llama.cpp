@@ -2504,6 +2504,15 @@ static std::pair<std::vector<double>, double> get_layer_sizes(const llama_model_
         if (name == "output_norm.weight") {
             continue;
         }
+        // Top-level (non-blk.*) tensors introduced by Gemma4Assistant (gemma4_mtp arch, PR #1744):
+        // mtp_pre_proj / mtp_post_proj are the bridge projections between the drafter's hidden dim
+        // and the target's backbone hidden dim; mtp_centroids / mtp_token_ordering are optional
+        // embedder-clustering tensors. They are loaded by create_gemma4_mtp_tensors and are not
+        // per-layer, so they don't participate in this size accounting — skip silently.
+        if (name == "mtp_pre_proj.weight" || name == "mtp_post_proj.weight" ||
+            name == "mtp_centroids.weight" || name == "mtp_token_ordering.weight") {
+            continue;
+        }
         auto pos = name.find("blk.");
         if (pos != 0) {
             LLAMA_LOG_WARN("Oops: tensor with strange name %s\n", name.c_str());
