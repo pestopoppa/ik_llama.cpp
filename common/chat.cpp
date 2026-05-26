@@ -2505,8 +2505,23 @@ common_chat_msg common_chat_peg_parse(const common_peg_arena &          src_pars
             }
             return msg;
         }
-        throw std::runtime_error(std::string("Failed to parse input at pos ") + std::to_string(result.end) + ": " +
-                                 effective_input.substr(result.end));
+        // Robustness fallback (was: throw std::runtime_error). Un-parseable model
+        // output — e.g. greedy degeneration / repetition loops — must NOT crash the
+        // server via an uncaught exception. Observed 2026-05-26: the gemma4-26B-A4B
+        // MTP full instance (port 8072) was terminated by a degenerate greedy
+        // generation that failed the PEG_GEMMA4 grammar at pos 0. For a final parse,
+        // return the raw text as plain assistant content so the request still
+        // completes; for a partial (streaming) parse with nothing captured yet,
+        // return an empty msg and let the next token re-parse.
+        if (is_partial) {
+            return common_chat_msg{};
+        }
+        LOG_WRN("%s: failed to structure model output at pos %d; returning raw content (%zu chars)\n",
+                __func__, (int) result.end, effective_input.size());
+        common_chat_msg raw_msg;
+        raw_msg.role = "assistant";
+        raw_msg.content = effective_input;
+        return raw_msg;
     }
 
     common_chat_msg msg;
